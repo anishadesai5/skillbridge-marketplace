@@ -6,10 +6,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 from app.db import get_db
-from app.models import Administrator, Booking, BookingStatus, Credential, Customer, Milestone, Provider, ProviderAvailability, Role, ServicePackage, UserAccount
-from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CredentialCreate, CredentialOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ServiceListingOut, TokenOut, UserOut
+from app.models import Administrator, Booking, BookingStatus, Credential, Customer, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Role, ServicePackage, UserAccount
+from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CredentialCreate, CredentialOut, DashboardSummary, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ServiceListingOut, TokenOut, UserOut
 from app.security import create_access_token, get_current_user, hash_password, require_roles, verify_password
-from app.services import approve_milestone, create_booking, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
+from app.services import approve_milestone, create_booking, create_notification, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
 
 app=FastAPI(title="SkillBridge API",version="0.1.0",description="CS 701 prototype. All payment records are simulated.")
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173"],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -150,6 +150,8 @@ def bookings(payload:BookingCreate,user:UserAccount=Depends(require_roles(Role.C
     if not package:raise HTTPException(404,"Service package not found")
     try:booking=create_booking(db,customer.id,package,payload.booking_date,payload.customer_notes)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    provider=db.get(Provider,package.provider_id)
+    create_notification(db,provider.user_id,"BookingRequested","New booking request",f"Booking #{booking.id} was requested for {booking.booking_date}.",booking_id=booking.id)
     db.commit();db.refresh(booking);return booking
 
 @app.get("/customers/me/bookings",response_model=list[BookingOut])
@@ -177,6 +179,9 @@ def respond_to_booking(booking_id:int,payload:ProviderBookingResponse,user:UserA
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     booking.provider_response_note=payload.reason
     booking.responded_at=datetime.utcnow()
+    customer=db.get(Customer,booking.customer_id)
+    response_label="accepted" if payload.decision=="accept" else "rejected"
+    create_notification(db,customer.user_id,"BookingResponse",f"Booking {response_label}",f"The provider {response_label} booking #{booking.id}.",booking_id=booking.id)
     db.commit();db.refresh(booking);return booking
 
 def booking_with_milestones(db:Session,booking_id:int)->Booking:
@@ -237,6 +242,8 @@ def submit_booking_milestone(booking_id:int,milestone_id:int,payload:MilestoneSu
     if booking.status!=BookingStatus.ACTIVE:raise HTTPException(422,"Milestone work can only be submitted for an active booking")
     try:submit_milestone(milestone,payload.deliverable_url,payload.notes)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    customer=db.get(Customer,booking.customer_id)
+    create_notification(db,customer.user_id,"MilestoneSubmitted","Milestone ready for review",f"Milestone {milestone.sequence} for booking #{booking.id} was submitted.",booking_id=booking.id,milestone_id=milestone.id)
     db.commit();db.refresh(milestone);return milestone
 
 @app.post("/bookings/{booking_id}/milestones/{milestone_id}/revision",response_model=MilestoneOut)
@@ -245,6 +252,8 @@ def revise_booking_milestone(booking_id:int,milestone_id:int,payload:MilestoneRe
     authorize_booking(user,booking,db)
     try:request_milestone_revision(milestone,payload.reason)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    provider=db.get(Provider,booking.provider_id)
+    create_notification(db,provider.user_id,"RevisionRequested","Milestone revision requested",f"The customer requested changes to milestone {milestone.sequence} for booking #{booking.id}.",booking_id=booking.id,milestone_id=milestone.id)
     db.commit();db.refresh(milestone);return milestone
 
 @app.post("/bookings/{booking_id}/milestones/{milestone_id}/approve",response_model=MilestoneApprovalOut)
@@ -253,5 +262,44 @@ def approve_booking_milestone(booking_id:int,milestone_id:int,user:UserAccount=D
     authorize_booking(user,booking,db)
     try:ledger,already_approved=approve_milestone(db,booking,milestone)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    if not already_approved:
+        provider=db.get(Provider,booking.provider_id)
+        create_notification(db,provider.user_id,"MilestoneApproved","Milestone approved",f"Milestone {milestone.sequence} for booking #{booking.id} was approved. Simulated payout: ${ledger.payout_amount}.",booking_id=booking.id,milestone_id=milestone.id)
     db.commit();db.refresh(milestone);db.refresh(ledger)
     return {"milestone":milestone,"ledger":ledger,"already_approved":already_approved}
+
+@app.get("/notifications",response_model=list[NotificationOut])
+def notifications(unread_only:bool=Query(default=False),user:UserAccount=Depends(get_current_user),db:Session=Depends(get_db)):
+    statement=select(Notification).where(Notification.recipient_user_id==user.id)
+    if unread_only:statement=statement.where(Notification.read_at.is_(None))
+    return db.scalars(statement.order_by(Notification.created_at.desc(),Notification.id.desc())).all()
+
+@app.post("/notifications/{notification_id}/read",response_model=NotificationOut)
+def mark_notification_read(notification_id:int,user:UserAccount=Depends(get_current_user),db:Session=Depends(get_db)):
+    notification=db.get(Notification,notification_id)
+    if not notification:raise HTTPException(404,"Notification not found")
+    if notification.recipient_user_id!=user.id:raise HTTPException(403,"Account does not have access to this notification")
+    if notification.read_at is None:notification.read_at=datetime.utcnow()
+    db.commit();db.refresh(notification);return notification
+
+def dashboard_for_user(user:UserAccount,db:Session)->DashboardSummary:
+    if user.role==Role.CUSTOMER:
+        customer=db.scalar(select(Customer).where(Customer.user_id==user.id))
+        bookings=db.scalars(select(Booking).where(Booking.customer_id==customer.id).options(selectinload(Booking.milestones))).unique().all()
+        pending_actions=sum(1 for booking in bookings for milestone in booking.milestones if milestone.status==MilestoneStatus.SUBMITTED)
+        released=sum((transaction.amount for transaction in db.scalars(select(LedgerTransaction).where(LedgerTransaction.customer_id==customer.id)).all()),Decimal("0"))
+    elif user.role==Role.PROVIDER:
+        provider=db.scalar(select(Provider).where(Provider.user_id==user.id))
+        bookings=db.scalars(select(Booking).where(Booking.provider_id==provider.id).options(selectinload(Booking.milestones))).unique().all()
+        pending_actions=sum(1 for booking in bookings for milestone in booking.milestones if milestone.status in {MilestoneStatus.PENDING,MilestoneStatus.REVISION})
+        released=sum((transaction.payout_amount for transaction in db.scalars(select(LedgerTransaction).where(LedgerTransaction.provider_id==provider.id)).all()),Decimal("0"))
+    else:
+        bookings=db.scalars(select(Booking).options(selectinload(Booking.milestones))).unique().all()
+        pending_actions=0
+        released=sum((transaction.amount for transaction in db.scalars(select(LedgerTransaction)).all()),Decimal("0"))
+    unread=len(db.scalars(select(Notification).where(Notification.recipient_user_id==user.id,Notification.read_at.is_(None))).all())
+    return DashboardSummary(role=user.role,total_bookings=len(bookings),pending_bookings=sum(1 for booking in bookings if booking.status==BookingStatus.PENDING),active_bookings=sum(1 for booking in bookings if booking.status in {BookingStatus.CONFIRMED,BookingStatus.ACTIVE}),pending_milestone_actions=pending_actions,unread_notifications=unread,simulated_released_total=released)
+
+@app.get("/dashboard",response_model=DashboardSummary)
+def dashboard(user:UserAccount=Depends(get_current_user),db:Session=Depends(get_db)):
+    return dashboard_for_user(user,db)

@@ -23,6 +23,8 @@ CS 701 implementation of the SkillBridge independent service provider marketplac
 - Provider booking inbox with accept and reject responses
 - Provider milestone submission and resubmission after customer revision requests
 - Idempotent customer approval with reconciled simulated commission and payout records
+- Persistent in-app notifications for booking and milestone events
+- Role-specific dashboard counts, milestone actions, and simulated release totals
 
 The application does not collect, hold, or transfer real funds. All charges, commissions, and payouts are simulated ledger records.
 
@@ -115,6 +117,14 @@ Providers can block or reopen future dates from the React workspace. Booking cre
 - `POST /bookings/{booking_id}/milestones/{milestone_id}/approve` (booking customer)
 
 Providers may submit pending work and resubmit work after a revision request. Customers may request a revision only while work is submitted. Approval is idempotent: repeating the request returns the original simulated ledger release instead of creating a duplicate. The release amount is the booking total multiplied by the milestone allocation; the prototype records a 10% simulated commission and a payout equal to the release minus commission.
+
+## Notifications and dashboards
+
+- `GET /notifications`
+- `POST /notifications/{notification_id}/read`
+- `GET /dashboard`
+
+Booking requests, provider responses, milestone submissions, revision requests, and milestone approvals create persistent notifications for the affected user. The customer and provider dashboards summarize booking status, pending milestone actions, unread notifications, and simulated release or payout totals.
 
 ## Design traceability
 

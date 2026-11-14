@@ -2,9 +2,14 @@ from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.models import Booking, BookingStatus, Credential, LedgerTransaction, Milestone, MilestoneStatus, Provider, ProviderAvailability, ServicePackage
+from app.models import Booking, BookingStatus, Credential, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, ServicePackage
 
 ALLOWED_TRANSITIONS={BookingStatus.PENDING:{BookingStatus.CONFIRMED,BookingStatus.CANCELLED,BookingStatus.REJECTED},BookingStatus.CONFIRMED:{BookingStatus.ACTIVE,BookingStatus.CANCELLED},BookingStatus.ACTIVE:{BookingStatus.COMPLETED,BookingStatus.CANCELLED},BookingStatus.COMPLETED:set(),BookingStatus.CANCELLED:set(),BookingStatus.REJECTED:set()}
+
+def create_notification(db:Session,recipient_user_id:int,notification_type:str,title:str,message:str,booking_id:int|None=None,milestone_id:int|None=None)->Notification:
+    notification=Notification(recipient_user_id=recipient_user_id,notification_type=notification_type,title=title,message=message,booking_id=booking_id,milestone_id=milestone_id)
+    db.add(notification)
+    return notification
 
 def publish_provider(db:Session,provider:Provider)->Provider:
     verified=db.scalar(select(Credential.id).where(Credential.provider_id==provider.id,Credential.status=="Verified"))

@@ -10,6 +10,8 @@ type Booking = { id: number; provider_id: number; package_id: number; status: st
 type Availability = { id: number; provider_id: number; availability_date: string; available: boolean; note?: string };
 type Milestone = { id: number; booking_id: number; sequence: number; description: string; status: string; allocation_pct: string; deliverable_url?: string; submission_notes?: string; revision_reason?: string; submission_count: number };
 type BookingDetail = Booking & { milestones: Milestone[] };
+type Notification = { id: number; notification_type: string; title: string; message: string; booking_id?: number; milestone_id?: number; created_at: string; read_at?: string };
+type Dashboard = { role: User["role"]; total_bookings: number; pending_bookings: number; active_bookings: number; pending_milestone_actions: number; unread_notifications: number; simulated_released_total: string };
 
 const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 
@@ -22,6 +24,8 @@ function App() {
   const [providerBookings, setProviderBookings] = useState<Booking[]>([]);
   const [availability, setAvailability] = useState<Availability[]>([]);
   const [selectedBooking, setSelectedBooking] = useState<BookingDetail | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [message, setMessage] = useState("Loading available services…");
   const [bookingMessage, setBookingMessage] = useState("");
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -54,12 +58,23 @@ function App() {
     if (availabilityResponse.ok) setAvailability(await availabilityResponse.json());
   }
 
+  async function loadPortal(activeToken = token) {
+    if (!activeToken) return;
+    const headers = { Authorization: `Bearer ${activeToken}` };
+    const [dashboardResponse, notificationResponse] = await Promise.all([
+      fetch(`${apiBase}/dashboard`, { headers }),
+      fetch(`${apiBase}/notifications`, { headers }),
+    ]);
+    if (dashboardResponse.ok) setDashboard(await dashboardResponse.json());
+    if (notificationResponse.ok) setNotifications(await notificationResponse.json());
+  }
+
   useEffect(() => { loadListings(); }, []);
   useEffect(() => {
-    if (!token) { setUser(null); setBookings([]); setProviderBookings([]); setAvailability([]); return; }
+    if (!token) { setUser(null); setBookings([]); setProviderBookings([]); setAvailability([]); setDashboard(null); setNotifications([]); return; }
     fetch(`${apiBase}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
       .then((response) => response.ok ? response.json() : Promise.reject())
-      .then((currentUser) => { setUser(currentUser); if (currentUser.role === "customer") loadBookings(token); if (currentUser.role === "provider") loadProviderWorkspace(token); })
+      .then((currentUser) => { setUser(currentUser); loadPortal(token); if (currentUser.role === "customer") loadBookings(token); if (currentUser.role === "provider") loadProviderWorkspace(token); })
       .catch(() => { localStorage.removeItem("skillbridge_token"); setToken(""); });
   }, [token]);
 
@@ -91,7 +106,7 @@ function App() {
     const response = await fetch(`${apiBase}/bookings`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ package_id: packageId, booking_date: data.get("booking_date"), customer_notes: data.get("customer_notes") || null }) });
     const body = await response.json();
     if (!response.ok) { setBookingMessage(body.detail || "Booking request failed."); return; }
-    setBookingMessage(`Booking request #${body.id} was saved with Pending status.`); await loadBookings();
+    setBookingMessage(`Booking request #${body.id} was saved with Pending status.`); await loadBookings(); await loadPortal();
   }
 
   async function respondToBooking(bookingId: number, decision: "accept" | "reject") {
@@ -101,7 +116,7 @@ function App() {
     const body = await response.json();
     if (!response.ok) { setBookingMessage(body.detail || "Unable to update booking."); return; }
     setBookingMessage(`Booking #${bookingId} was ${decision === "accept" ? "accepted" : "rejected"}.`);
-    await loadProviderWorkspace();
+    await loadProviderWorkspace(); await loadPortal();
   }
 
   async function updateAvailability(event: FormEvent<HTMLFormElement>) {
@@ -130,7 +145,7 @@ function App() {
     const response = await fetch(`${apiBase}/bookings/${bookingId}/milestones/${milestoneId}/submit`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ deliverable_url: deliverableUrl, notes }) });
     const body = await response.json();
     if (!response.ok) { setBookingMessage(body.detail || "Unable to submit milestone."); return; }
-    setBookingMessage(`Milestone ${body.sequence} submitted for customer review.`); await viewBooking(bookingId);
+    setBookingMessage(`Milestone ${body.sequence} submitted for customer review.`); await viewBooking(bookingId); await loadPortal();
   }
 
   async function requestRevision(bookingId: number, milestoneId: number) {
@@ -139,14 +154,19 @@ function App() {
     const response = await fetch(`${apiBase}/bookings/${bookingId}/milestones/${milestoneId}/revision`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ reason }) });
     const body = await response.json();
     if (!response.ok) { setBookingMessage(body.detail || "Unable to request revision."); return; }
-    setBookingMessage("Revision requested from the provider."); await viewBooking(bookingId);
+    setBookingMessage("Revision requested from the provider."); await viewBooking(bookingId); await loadPortal();
   }
 
   async function approveMilestone(bookingId: number, milestoneId: number) {
     const response = await fetch(`${apiBase}/bookings/${bookingId}/milestones/${milestoneId}/approve`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
     const body = await response.json();
     if (!response.ok) { setBookingMessage(body.detail || "Unable to approve milestone."); return; }
-    setBookingMessage(`Milestone approved. Simulated payout: $${Number(body.ledger.payout_amount).toFixed(2)}.`); await viewBooking(bookingId);
+    setBookingMessage(`Milestone approved. Simulated payout: $${Number(body.ledger.payout_amount).toFixed(2)}.`); await viewBooking(bookingId); await loadPortal();
+  }
+
+  async function markNotificationRead(notificationId: number) {
+    const response = await fetch(`${apiBase}/notifications/${notificationId}/read`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+    if (response.ok) await loadPortal();
   }
 
   function logout() { localStorage.removeItem("skillbridge_token"); setToken(""); setUser(null); setSelected(null); }
@@ -156,6 +176,7 @@ function App() {
       <header><span className="eyebrow">SKILLBRIDGE</span><h1>Find trusted independent expertise.</h1><p>Search approved providers, compare fixed-price services, and submit a booking request in one place.</p>{user && <div className="session"><span>{user.email} · {user.role}</span><button type="button" onClick={logout}>Sign out</button></div>}</header>
       {!user && <section className="auth"><div className="auth-card"><h2>{authMode === "login" ? "Sign in" : "Create account"}</h2><form onSubmit={submitAuth}>{authMode === "register" && <><div className="row"><input name="first_name" placeholder="First name" required/><input name="last_name" placeholder="Last name" required/></div><select name="role" defaultValue="customer"><option value="customer">Customer</option><option value="provider">Provider</option></select></>}<input name="email" type="email" placeholder="Email" required/><input name="password" type="password" placeholder="Password" minLength={8} required/><button type="submit">{authMode === "login" ? "Sign in" : "Register"}</button></form>{authError && <p className="error">{authError}</p>}<button className="link" type="button" onClick={() => setAuthMode(authMode === "login" ? "register" : "login")}>{authMode === "login" ? "Create an account" : "Already have an account"}</button></div></section>}
       {user && <section className="role-banner"><strong>{user.role === "customer" ? "Customer marketplace" : user.role === "provider" ? "Provider workspace" : "Administrator workspace"}</strong><span>{user.role === "customer" ? "Search approved services and request a booking below." : "Use the API dashboard for role-specific management functions."}</span></section>}
+      {user && dashboard && <section className="dashboard"><div className="section-title"><h2>{user.role === "provider" ? "Provider dashboard" : user.role === "customer" ? "Customer dashboard" : "Platform dashboard"}</h2><span>{dashboard.unread_notifications} unread notification(s)</span></div><div className="metric-grid"><div><strong>{dashboard.total_bookings}</strong><span>Total bookings</span></div><div><strong>{dashboard.pending_bookings}</strong><span>Pending</span></div><div><strong>{dashboard.active_bookings}</strong><span>Active</span></div><div><strong>{dashboard.pending_milestone_actions}</strong><span>Milestone actions</span></div><div><strong>${Number(dashboard.simulated_released_total).toFixed(2)}</strong><span>{user.role === "provider" ? "Simulated payout" : "Simulated released"}</span></div></div><div className="section-title notification-title"><h3>Notifications</h3><span>Newest first</span></div>{notifications.length === 0 ? <p className="notice">No notifications yet.</p> : <div className="notification-list">{notifications.slice(0, 8).map((item) => <div className={item.read_at ? "notification read" : "notification"} key={item.id}><div><strong>{item.title}</strong><p>{item.message}</p><small>{new Date(item.created_at).toLocaleString()}</small></div>{!item.read_at && <button type="button" onClick={() => markNotificationRead(item.id)}>Mark read</button>}</div>)}</div>}</section>}
       <section aria-label="Service marketplace">
         <div className="section-title"><h2>Search services</h2><span>Only approved providers and active packages appear.</span></div>
         <form className="filters" onSubmit={search}><input name="q" placeholder="Keyword or provider"/><select name="category" defaultValue=""><option value="">All categories</option><option>Design</option><option>Career</option></select><input name="min_price" type="number" min="0" step="1" placeholder="Min price"/><input name="max_price" type="number" min="0" step="1" placeholder="Max price"/><select name="min_rating" defaultValue=""><option value="">Any rating</option><option value="4">4+ stars</option><option value="4.5">4.5+ stars</option></select><button type="submit">Search</button></form>

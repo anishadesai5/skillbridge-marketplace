@@ -111,6 +111,26 @@ class MilestoneApprovalOut(BaseModel):
     ledger:LedgerOut
     already_approved:bool
 
+class NotificationOut(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
+    id:int
+    notification_type:str
+    title:str
+    message:str
+    booking_id:int|None
+    milestone_id:int|None
+    created_at:datetime
+    read_at:datetime|None
+
+class DashboardSummary(BaseModel):
+    role:Role
+    total_bookings:int
+    pending_bookings:int
+    active_bookings:int
+    pending_milestone_actions:int
+    unread_notifications:int
+    simulated_released_total:Decimal
+
 class BookingDetailOut(BookingOut):
     milestones:list[MilestoneOut]=[]
 

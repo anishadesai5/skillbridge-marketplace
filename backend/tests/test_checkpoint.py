@@ -358,3 +358,45 @@ def test_only_assigned_parties_can_submit_or_review_milestone(client,customer_he
     assert client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=customer_headers,json={"deliverable_url":"https://example.test/work"}).status_code==403
     assert client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/revision",headers=provider_headers,json={"reason":"Not allowed"}).status_code==403
     assert client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/approve",headers=provider_headers).status_code==403
+
+
+def test_workflow_creates_role_specific_notifications(client,customer_headers,provider_headers):
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    provider_feed=client.get("/notifications",headers=provider_headers)
+    assert provider_feed.status_code==200
+    assert any(item["notification_type"]=="BookingRequested" for item in provider_feed.json())
+
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/work"})
+    customer_feed=client.get("/notifications",headers=customer_headers)
+    assert any(item["notification_type"]=="MilestoneSubmitted" for item in customer_feed.json())
+
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/revision",headers=customer_headers,json={"reason":"Please update the layout"})
+    provider_feed=client.get("/notifications",headers=provider_headers)
+    assert any(item["notification_type"]=="RevisionRequested" for item in provider_feed.json())
+
+
+def test_notification_can_be_marked_read_only_by_recipient(client,customer_headers,provider_headers):
+    create_test_booking(client,customer_headers)
+    notification=client.get("/notifications",headers=provider_headers).json()[0]
+    assert client.post(f"/notifications/{notification['id']}/read",headers=customer_headers).status_code==403
+    marked=client.post(f"/notifications/{notification['id']}/read",headers=provider_headers)
+    assert marked.status_code==200
+    assert marked.json()["read_at"] is not None
+    assert client.get("/notifications",headers=provider_headers,params={"unread_only":True}).json()==[]
+
+
+def test_dashboards_summarize_actions_notifications_and_simulated_release(client,customer_headers,provider_headers):
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/final"})
+    before=client.get("/dashboard",headers=customer_headers)
+    assert before.status_code==200
+    assert before.json()["pending_milestone_actions"]==1
+    assert before.json()["unread_notifications"]>=1
+
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/approve",headers=customer_headers)
+    customer_dashboard=client.get("/dashboard",headers=customer_headers).json()
+    provider_dashboard=client.get("/dashboard",headers=provider_headers).json()
+    assert customer_dashboard["pending_milestone_actions"]==0
+    assert float(customer_dashboard["simulated_released_total"])==450.00
+    assert float(provider_dashboard["simulated_released_total"])==405.00
+    assert provider_dashboard["unread_notifications"]>=2
