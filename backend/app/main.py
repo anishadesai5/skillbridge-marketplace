@@ -6,8 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 from app.db import get_db
-from app.models import Administrator, Booking, BookingStatus, Credential, Customer, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Role, ServicePackage, UserAccount
-from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CredentialCreate, CredentialOut, DashboardSummary, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ServiceListingOut, TokenOut, UserOut
+from app.models import Administrator, Booking, BookingStatus, Credential, Customer, Dispute, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Review, Role, ServicePackage, UserAccount
+from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CredentialCreate, CredentialOut, DashboardSummary, DisputeCreate, DisputeDecision, DisputeOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ReviewCreate, ReviewOut, ServiceListingOut, TokenOut, UserOut
 from app.security import create_access_token, get_current_user, hash_password, require_roles, verify_password
 from app.services import approve_milestone, create_booking, create_notification, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
 
@@ -303,3 +303,59 @@ def dashboard_for_user(user:UserAccount,db:Session)->DashboardSummary:
 @app.get("/dashboard",response_model=DashboardSummary)
 def dashboard(user:UserAccount=Depends(get_current_user),db:Session=Depends(get_db)):
     return dashboard_for_user(user,db)
+
+@app.post("/bookings/{booking_id}/milestones/{milestone_id}/disputes",response_model=DisputeOut,status_code=201)
+def create_milestone_dispute(booking_id:int,milestone_id:int,payload:DisputeCreate,user:UserAccount=Depends(require_roles(Role.CUSTOMER)),db:Session=Depends(get_db)):
+    booking,milestone=milestone_for_booking(db,booking_id,milestone_id)
+    authorize_booking(user,booking,db)
+    if milestone.status!=MilestoneStatus.SUBMITTED:raise HTTPException(422,"Only submitted work can be disputed")
+    if db.scalar(select(Dispute.id).where(Dispute.milestone_id==milestone.id)):raise HTTPException(409,"A dispute already exists for this milestone")
+    customer=db.scalar(select(Customer).where(Customer.user_id==user.id))
+    dispute=Dispute(milestone_id=milestone.id,customer_id=customer.id,reason=payload.reason,status="Open")
+    milestone.status=MilestoneStatus.DISPUTED
+    provider=db.get(Provider,booking.provider_id)
+    create_notification(db,provider.user_id,"DisputeOpened","Milestone dispute opened",f"The customer disputed milestone {milestone.sequence} for booking #{booking.id}. Simulated release is blocked.",booking_id=booking.id,milestone_id=milestone.id)
+    db.add(dispute);db.commit();db.refresh(dispute);return dispute
+
+@app.get("/admin/disputes",response_model=list[DisputeOut])
+def admin_disputes(status:str|None=Query(default=None),user:UserAccount=Depends(require_roles(Role.ADMIN)),db:Session=Depends(get_db)):
+    statement=select(Dispute)
+    if status:statement=statement.where(Dispute.status==status)
+    return db.scalars(statement.order_by(Dispute.created_at.desc())).all()
+
+@app.post("/admin/disputes/{dispute_id}/decision",response_model=DisputeOut)
+def decide_dispute(dispute_id:int,payload:DisputeDecision,user:UserAccount=Depends(require_roles(Role.ADMIN)),db:Session=Depends(get_db)):
+    dispute=db.get(Dispute,dispute_id)
+    if not dispute:raise HTTPException(404,"Dispute not found")
+    if dispute.status!="Open":raise HTTPException(409,"Dispute is already resolved")
+    milestone=db.get(Milestone,dispute.milestone_id)
+    booking=db.get(Booking,milestone.booking_id)
+    admin=db.scalar(select(Administrator).where(Administrator.user_id==user.id))
+    dispute.administrator_id=admin.id;dispute.resolution=payload.resolution;dispute.decided_at=datetime.utcnow();dispute.status="Resolved"
+    milestone.status=MilestoneStatus.SUBMITTED if payload.decision=="resume" else MilestoneStatus.REVISION
+    customer=db.get(Customer,booking.customer_id);provider=db.get(Provider,booking.provider_id)
+    message=f"The dispute for milestone {milestone.sequence} on booking #{booking.id} was resolved: {payload.resolution}"
+    create_notification(db,customer.user_id,"DisputeResolved","Dispute decision recorded",message,booking_id=booking.id,milestone_id=milestone.id)
+    create_notification(db,provider.user_id,"DisputeResolved","Dispute decision recorded",message,booking_id=booking.id,milestone_id=milestone.id)
+    db.commit();db.refresh(dispute);return dispute
+
+@app.post("/bookings/{booking_id}/reviews",response_model=ReviewOut,status_code=201)
+def create_review(booking_id:int,payload:ReviewCreate,user:UserAccount=Depends(require_roles(Role.CUSTOMER)),db:Session=Depends(get_db)):
+    booking=db.get(Booking,booking_id)
+    if not booking:raise HTTPException(404,"Booking not found")
+    authorize_booking(user,booking,db)
+    if booking.status!=BookingStatus.COMPLETED:raise HTTPException(422,"A review can only be submitted after booking completion")
+    if db.scalar(select(Review.id).where(Review.booking_id==booking.id)):raise HTTPException(409,"This booking already has a review")
+    customer=db.scalar(select(Customer).where(Customer.user_id==user.id))
+    review=Review(booking_id=booking.id,customer_id=customer.id,provider_id=booking.provider_id,rating=payload.rating,comment=payload.comment)
+    db.add(review);db.flush()
+    ratings=db.scalars(select(Review.rating).where(Review.provider_id==booking.provider_id)).all()
+    provider=db.get(Provider,booking.provider_id)
+    provider.rating=(Decimal(sum(ratings))/Decimal(len(ratings))).quantize(Decimal("0.1"))
+    create_notification(db,provider.user_id,"ReviewReceived","New customer review",f"Booking #{booking.id} received a {payload.rating}-star review.",booking_id=booking.id)
+    db.commit();db.refresh(review);return review
+
+@app.get("/providers/{provider_id:int}/reviews",response_model=list[ReviewOut])
+def provider_reviews(provider_id:int,db:Session=Depends(get_db)):
+    if not db.get(Provider,provider_id):raise HTTPException(404,"Provider not found")
+    return db.scalars(select(Review).where(Review.provider_id==provider_id).order_by(Review.created_at.desc())).all()

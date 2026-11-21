@@ -400,3 +400,48 @@ def test_dashboards_summarize_actions_notifications_and_simulated_release(client
     assert float(customer_dashboard["simulated_released_total"])==450.00
     assert float(provider_dashboard["simulated_released_total"])==405.00
     assert provider_dashboard["unread_notifications"]>=2
+
+
+def test_customer_dispute_blocks_approval_and_admin_can_resume_review(client,customer_headers,provider_headers,admin_headers):
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/work"})
+    opened=client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/disputes",headers=customer_headers,json={"reason":"The submitted work does not match the agreed scope"})
+    assert opened.status_code==201
+    assert opened.json()["status"]=="Open"
+    blocked=client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/approve",headers=customer_headers)
+    assert blocked.status_code==422
+    assert "submitted" in blocked.json()["detail"].lower()
+    decision=client.post(f"/admin/disputes/{opened.json()['id']}/decision",headers=admin_headers,json={"decision":"resume","resolution":"The submission is within the agreed scope"})
+    assert decision.status_code==200
+    assert decision.json()["status"]=="Resolved"
+    detail=client.get(f"/bookings/{booking['id']}",headers=customer_headers).json()
+    assert detail["milestones"][0]["status"]=="Submitted"
+
+
+def test_admin_can_require_revision_after_dispute(client,customer_headers,provider_headers,admin_headers):
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/work"})
+    opened=client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/disputes",headers=customer_headers,json={"reason":"A required deliverable is missing"}).json()
+    decision=client.post(f"/admin/disputes/{opened['id']}/decision",headers=admin_headers,json={"decision":"revision","resolution":"Provider must add the missing deliverable"})
+    assert decision.status_code==200
+    detail=client.get(f"/bookings/{booking['id']}",headers=provider_headers).json()
+    assert detail["milestones"][0]["status"]=="RevisionReq"
+
+
+def test_review_is_limited_to_completed_booking_and_updates_provider_rating(client,customer_headers,provider_headers):
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    early=client.post(f"/bookings/{booking['id']}/reviews",headers=customer_headers,json={"rating":5,"comment":"Too early"})
+    assert early.status_code==422
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/final"})
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/approve",headers=customer_headers)
+    assert client.patch(f"/bookings/{booking['id']}/status",headers=provider_headers,json={"status":"Completed"}).status_code==200
+    review=client.post(f"/bookings/{booking['id']}/reviews",headers=customer_headers,json={"rating":5,"comment":"Excellent work"})
+    assert review.status_code==201
+    assert review.json()["rating"]==5
+    duplicate=client.post(f"/bookings/{booking['id']}/reviews",headers=customer_headers,json={"rating":4})
+    assert duplicate.status_code==409
+    provider=client.get(f"/providers/{booking['provider_id']}").json()
+    assert float(provider["rating"])==5.0
+    reviews=client.get(f"/providers/{booking['provider_id']}/reviews")
+    assert reviews.status_code==200
+    assert reviews.json()[0]["comment"]=="Excellent work"

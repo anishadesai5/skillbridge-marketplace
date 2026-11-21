@@ -85,8 +85,12 @@ class Administrator(Base):
     id: Mapped[int]=mapped_column(primary_key=True); user_id: Mapped[int]=mapped_column(ForeignKey("user_account.id"),unique=True); name: Mapped[str]=mapped_column(String(150)); admin_role: Mapped[str]=mapped_column(String(50),default="PlatformAdmin")
 
 class Dispute(Base):
-    __tablename__="dispute"
-    id: Mapped[int]=mapped_column(primary_key=True); milestone_id: Mapped[int]=mapped_column(ForeignKey("milestone.id")); administrator_id: Mapped[int|None]=mapped_column(ForeignKey("administrator.id"),nullable=True); reason: Mapped[str]=mapped_column(Text); status: Mapped[str]=mapped_column(String(30),default="Open"); created_at: Mapped[datetime]=mapped_column(DateTime,default=datetime.utcnow); resolution: Mapped[str|None]=mapped_column(Text)
+    __tablename__="dispute"; __table_args__=(UniqueConstraint("milestone_id",name="uq_dispute_milestone"),)
+    id: Mapped[int]=mapped_column(primary_key=True); milestone_id: Mapped[int]=mapped_column(ForeignKey("milestone.id")); customer_id: Mapped[int]=mapped_column(ForeignKey("customer.id")); administrator_id: Mapped[int|None]=mapped_column(ForeignKey("administrator.id"),nullable=True); reason: Mapped[str]=mapped_column(Text); status: Mapped[str]=mapped_column(String(30),default="Open"); created_at: Mapped[datetime]=mapped_column(DateTime,default=datetime.utcnow); decided_at: Mapped[datetime|None]=mapped_column(DateTime,nullable=True); resolution: Mapped[str|None]=mapped_column(Text)
+
+class Review(Base):
+    __tablename__="review"; __table_args__=(UniqueConstraint("booking_id",name="uq_review_booking"),CheckConstraint("rating >= 1 AND rating <= 5",name="ck_review_rating"))
+    id: Mapped[int]=mapped_column(primary_key=True); booking_id: Mapped[int]=mapped_column(ForeignKey("booking.id")); customer_id: Mapped[int]=mapped_column(ForeignKey("customer.id")); provider_id: Mapped[int]=mapped_column(ForeignKey("provider.id")); rating: Mapped[int]=mapped_column(); comment: Mapped[str|None]=mapped_column(Text,nullable=True); created_at: Mapped[datetime]=mapped_column(DateTime,default=datetime.utcnow)
 
 class CommissionRule(Base):
     __tablename__="commission_rule"; __table_args__=(CheckConstraint("rate > 0 AND rate < 100",name="ck_commission_rate"),)

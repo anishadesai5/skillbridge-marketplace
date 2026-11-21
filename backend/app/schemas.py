@@ -131,6 +131,25 @@ class DashboardSummary(BaseModel):
     unread_notifications:int
     simulated_released_total:Decimal
 
+class DisputeCreate(BaseModel):
+    reason:str=Field(min_length=5,max_length=4000)
+
+class DisputeDecision(BaseModel):
+    decision:str=Field(pattern="^(resume|revision)$")
+    resolution:str=Field(min_length=5,max_length=4000)
+
+class DisputeOut(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
+    id:int; milestone_id:int; customer_id:int; administrator_id:int|None; reason:str; status:str; created_at:datetime; decided_at:datetime|None; resolution:str|None
+
+class ReviewCreate(BaseModel):
+    rating:int=Field(ge=1,le=5)
+    comment:str|None=Field(default=None,max_length=4000)
+
+class ReviewOut(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
+    id:int; booking_id:int; customer_id:int; provider_id:int; rating:int; comment:str|None; created_at:datetime
+
 class BookingDetailOut(BookingOut):
     milestones:list[MilestoneOut]=[]
 

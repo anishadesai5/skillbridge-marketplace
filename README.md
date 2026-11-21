@@ -25,6 +25,8 @@ CS 701 implementation of the SkillBridge independent service provider marketplac
 - Idempotent customer approval with reconciled simulated commission and payout records
 - Persistent in-app notifications for booking and milestone events
 - Role-specific dashboard counts, milestone actions, and simulated release totals
+- Customer disputes that pause milestone approval until an administrator decides the outcome
+- Completed-booking reviews with one rating per booking and recalculated provider averages
 
 The application does not collect, hold, or transfer real funds. All charges, commissions, and payouts are simulated ledger records.
 
@@ -126,6 +128,18 @@ Providers may submit pending work and resubmit work after a revision request. Cu
 
 Booking requests, provider responses, milestone submissions, revision requests, and milestone approvals create persistent notifications for the affected user. The customer and provider dashboards summarize booking status, pending milestone actions, unread notifications, and simulated release or payout totals.
 
+## Dispute and review endpoints
+
+- `POST /bookings/{booking_id}/milestones/{milestone_id}/disputes` (booking customer)
+- `GET /admin/disputes` (administrator)
+- `POST /admin/disputes/{dispute_id}/decision` (administrator)
+- `POST /bookings/{booking_id}/reviews` (booking customer)
+- `GET /providers/{provider_id}/reviews`
+
+A dispute can be opened only for submitted milestone work. Opening it changes the milestone to `Disputed`, so the existing approval guard blocks simulated release. An administrator records either a resume decision, returning the milestone to `Submitted`, or a revision decision, returning it to `RevisionReq`. Both parties receive the decision as an in-app notification.
+
+A customer can review a booking only after it reaches `Completed`. The database and API both enforce one review per booking and ratings from one through five. Each accepted review recalculates the provider's displayed average rating.
+
 ## Design traceability
 
-See `docs/design-traceability.md`, `docs/database-model.md`, `docs/checkpoint-acceptance.md`, `docs/migrations-and-seed-data.md`, `docs/authentication-and-roles.md`, `docs/provider-approval-workflow.md`, `docs/customer-search-and-booking.md`, `docs/booking-state-and-milestones.md`, `docs/provider-availability-and-responses.md`, and `docs/checkpoint-demo-script.md`.
+See `docs/design-traceability.md`, `docs/database-model.md`, `docs/checkpoint-acceptance.md`, `docs/migrations-and-seed-data.md`, `docs/authentication-and-roles.md`, `docs/provider-approval-workflow.md`, `docs/customer-search-and-booking.md`, `docs/booking-state-and-milestones.md`, `docs/provider-availability-and-responses.md`, `docs/disputes-and-reviews.md`, and `docs/checkpoint-demo-script.md`.
