@@ -6,6 +6,9 @@ from app.models import BookingStatus, MilestoneStatus, Role
 class PackageOut(BaseModel):
     model_config=ConfigDict(from_attributes=True)
     id:int; provider_id:int; category:str; title:str; description:str; price:Decimal; duration_days:int
+    commission_rate:Decimal=Decimal("0")
+    estimated_commission:Decimal=Decimal("0")
+    estimated_provider_payout:Decimal=Decimal("0")
 
 class ProviderOut(BaseModel):
     model_config=ConfigDict(from_attributes=True)
@@ -21,6 +24,16 @@ class ServiceListingOut(BaseModel):
     description:str
     price:Decimal
     duration_days:int
+    commission_rate:Decimal
+    estimated_commission:Decimal
+    estimated_provider_payout:Decimal
+
+class CommissionEstimateOut(BaseModel):
+    amount:Decimal
+    category:str|None
+    commission_rate:Decimal
+    commission_amount:Decimal
+    provider_payout:Decimal
 
 class BookingCreate(BaseModel):
     package_id:int

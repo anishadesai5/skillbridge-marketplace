@@ -7,9 +7,9 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 from app.db import get_db
 from app.models import Administrator, Booking, BookingStatus, Credential, Customer, Dispute, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Review, Role, ServicePackage, UserAccount
-from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CredentialCreate, CredentialOut, DashboardSummary, DisputeCreate, DisputeDecision, DisputeOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ReviewCreate, ReviewOut, ServiceListingOut, TokenOut, UserOut
+from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CommissionEstimateOut, CredentialCreate, CredentialOut, DashboardSummary, DisputeCreate, DisputeDecision, DisputeOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, PackageOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ReviewCreate, ReviewOut, ServiceListingOut, TokenOut, UserOut
 from app.security import create_access_token, get_current_user, hash_password, require_roles, verify_password
-from app.services import approve_milestone, create_booking, create_notification, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
+from app.services import approve_milestone, commission_estimate, create_booking, create_notification, current_commission_rate, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
 
 app=FastAPI(title="SkillBridge API",version="0.1.0",description="CS 701 prototype. All payment records are simulated.")
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173"],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -18,24 +18,28 @@ app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173"],allow_
 def health(db:Session=Depends(get_db)):
     db.execute(text("select 1"));return {"status":"ok","database":"connected","payment_mode":"simulated"}
 
-def public_provider(provider:Provider)->ProviderOut:
+def package_output(package:ServicePackage,db:Session)->PackageOut:
+    rate,commission,payout=commission_estimate(db,package.price,package.category)
+    return PackageOut.model_validate(package).model_copy(update={"commission_rate":rate,"estimated_commission":commission,"estimated_provider_payout":payout})
+
+def public_provider(provider:Provider,db:Session)->ProviderOut:
     return ProviderOut(
         id=provider.id,first_name=provider.first_name,last_name=provider.last_name,
         bio=provider.bio,portfolio_url=provider.portfolio_url,rating=provider.rating,
-        packages=[package for package in provider.packages if package.active],
+        packages=[package_output(package,db) for package in provider.packages if package.active],
     )
 
 @app.get("/providers",response_model=list[ProviderOut])
 def providers(category:str|None=Query(default=None),db:Session=Depends(get_db)):
     result=db.scalars(select(Provider).where(Provider.published.is_(True),Provider.status=="Approved").options(selectinload(Provider.packages))).unique().all()
     if category:result=[p for p in result if any(x.active and x.category.lower()==category.strip().lower() for x in p.packages)]
-    return [public_provider(provider) for provider in result]
+    return [public_provider(provider,db) for provider in result]
 
 @app.get("/providers/{provider_id:int}",response_model=ProviderOut)
 def provider_detail(provider_id:int,db:Session=Depends(get_db)):
     provider=db.scalar(select(Provider).where(Provider.id==provider_id,Provider.published.is_(True),Provider.status=="Approved").options(selectinload(Provider.packages)))
     if not provider:raise HTTPException(404,"Provider not found")
-    return public_provider(provider)
+    return public_provider(provider,db)
 
 @app.get("/services",response_model=list[ServiceListingOut])
 def services(
@@ -57,8 +61,14 @@ def services(
     listings=[]
     for package,provider in rows:
         if needle and needle not in f"{package.title} {package.description} {provider.first_name} {provider.last_name}".lower():continue
-        listings.append(ServiceListingOut(package_id=package.id,provider_id=provider.id,provider_name=f"{provider.first_name} {provider.last_name}",provider_rating=provider.rating,category=package.category,title=package.title,description=package.description,price=package.price,duration_days=package.duration_days))
+        rate,commission,payout=commission_estimate(db,package.price,package.category)
+        listings.append(ServiceListingOut(package_id=package.id,provider_id=provider.id,provider_name=f"{provider.first_name} {provider.last_name}",provider_rating=provider.rating,category=package.category,title=package.title,description=package.description,price=package.price,duration_days=package.duration_days,commission_rate=rate,estimated_commission=commission,estimated_provider_payout=payout))
     return listings
+
+@app.get("/commission/estimate",response_model=CommissionEstimateOut)
+def estimate_commission(amount:Decimal=Query(gt=0),category:str|None=Query(default=None,max_length=100),db:Session=Depends(get_db)):
+    rate,commission,payout=commission_estimate(db,amount,category)
+    return {"amount":amount,"category":category,"commission_rate":rate,"commission_amount":commission,"provider_payout":payout}
 
 @app.post("/auth/register",response_model=TokenOut,status_code=201)
 def register(payload:RegisterRequest,db:Session=Depends(get_db)):
@@ -260,7 +270,8 @@ def revise_booking_milestone(booking_id:int,milestone_id:int,payload:MilestoneRe
 def approve_booking_milestone(booking_id:int,milestone_id:int,user:UserAccount=Depends(require_roles(Role.CUSTOMER)),db:Session=Depends(get_db)):
     booking,milestone=milestone_for_booking(db,booking_id,milestone_id)
     authorize_booking(user,booking,db)
-    try:ledger,already_approved=approve_milestone(db,booking,milestone)
+    package=db.get(ServicePackage,booking.package_id)
+    try:ledger,already_approved=approve_milestone(db,booking,milestone,current_commission_rate(db,package.category))
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     if not already_approved:
         provider=db.get(Provider,booking.provider_id)

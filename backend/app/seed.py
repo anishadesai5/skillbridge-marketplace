@@ -5,7 +5,7 @@ import secrets
 from sqlalchemy import select
 
 from app.db import Base, SessionLocal, engine
-from app.models import Administrator, Credential, Customer, Provider, Role, ServicePackage, UserAccount
+from app.models import Administrator, CommissionRule, Credential, Customer, Provider, Role, ServicePackage, UserAccount
 from app.security import hash_password
 from app.services import publish_provider
 
@@ -79,6 +79,7 @@ def seed() -> None:
         administrator = Administrator(user_id=admin_user.id, name="Avery Morgan", admin_role="PlatformAdmin")
         db.add_all([provider, second_provider, pending_provider, customer, administrator])
         db.flush()
+        db.add(CommissionRule(administrator_id=administrator.id,rate=Decimal("10.00"),effective_date=date(2026,1,1),category=None))
 
         db.add(Credential(provider_id=provider.id, credential_type="Portfolio Review", document_url="https://example.test/credential", status="Verified"))
         db.add(Credential(provider_id=second_provider.id, credential_type="Coaching Certificate", document_url="https://example.test/coaching-certificate", status="Verified"))

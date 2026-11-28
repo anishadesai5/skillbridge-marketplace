@@ -1,4 +1,5 @@
 import os
+from datetime import date
 
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 
@@ -10,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.db import Base, get_db
 from app.main import app
-from app.models import Administrator, Credential, Customer, Provider, Role, ServicePackage, UserAccount
+from app.models import Administrator, CommissionRule, Credential, Customer, Provider, Role, ServicePackage, UserAccount
 from app.security import hash_password
 
 
@@ -45,6 +46,7 @@ def reset_database():
         admin = Administrator(user_id=admin_user.id, name="Admin User")
         db.add_all([provider, customer, admin])
         db.flush()
+        db.add(CommissionRule(administrator_id=admin.id,rate=10,effective_date=date(2026,1,1),category=None))
         db.add(Credential(provider_id=provider.id, credential_type="Portfolio", document_url="https://example.test/credential", status="Verified"))
         package = ServicePackage(provider_id=provider.id, category="Design", title="UX Review", description="Accessibility review", price=450, duration_days=7)
         db.add(package)

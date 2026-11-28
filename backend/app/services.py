@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from app.models import Booking, BookingStatus, Credential, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, ServicePackage
+from app.models import Booking, BookingStatus, CommissionRule, Credential, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, ServicePackage
 
 ALLOWED_TRANSITIONS={BookingStatus.PENDING:{BookingStatus.CONFIRMED,BookingStatus.CANCELLED,BookingStatus.REJECTED},BookingStatus.CONFIRMED:{BookingStatus.ACTIVE,BookingStatus.CANCELLED},BookingStatus.ACTIVE:{BookingStatus.COMPLETED,BookingStatus.CANCELLED},BookingStatus.COMPLETED:set(),BookingStatus.CANCELLED:set(),BookingStatus.REJECTED:set()}
 
@@ -84,3 +84,16 @@ def approve_milestone(db:Session,booking:Booking,milestone:Milestone,commission_
     milestone.approved_at=datetime.utcnow()
     db.flush()
     return ledger,False
+
+def current_commission_rate(db:Session,category:str|None=None,on_date:date|None=None)->Decimal:
+    effective_on=on_date or date.today()
+    rules=db.scalars(select(CommissionRule).where(CommissionRule.effective_date<=effective_on)).all()
+    eligible=[rule for rule in rules if rule.category is None or (category and rule.category.lower()==category.lower())]
+    if not eligible:return Decimal("10.00")
+    eligible.sort(key=lambda rule:(rule.category is not None,rule.effective_date,rule.id),reverse=True)
+    return Decimal(eligible[0].rate)
+
+def commission_estimate(db:Session,amount:Decimal,category:str|None=None)->tuple[Decimal,Decimal,Decimal]:
+    rate=current_commission_rate(db,category)
+    commission=(Decimal(amount)*rate/Decimal("100")).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
+    return rate,commission,Decimal(amount)-commission

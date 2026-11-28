@@ -445,3 +445,68 @@ def test_review_is_limited_to_completed_booking_and_updates_provider_rating(clie
     reviews=client.get(f"/providers/{booking['provider_id']}/reviews")
     assert reviews.status_code==200
     assert reviews.json()[0]["comment"]=="Excellent work"
+
+
+def test_prospective_commission_is_displayed_and_reconciles(client):
+    estimate=client.get("/commission/estimate",params={"amount":"450.00","category":"Design"})
+    assert estimate.status_code==200
+    assert estimate.json()=={"amount":"450.00","category":"Design","commission_rate":"10.00","commission_amount":"45.00","provider_payout":"405.00"}
+    listing=client.get("/services").json()[0]
+    assert listing["commission_rate"]=="10.00"
+    assert listing["estimated_commission"]=="45.00"
+    assert listing["estimated_provider_payout"]=="405.00"
+    provider=client.get(f"/providers/{listing['provider_id']}").json()
+    assert provider["packages"][0]["estimated_provider_payout"]=="405.00"
+
+
+def test_category_commission_rule_controls_estimate_and_release(client,customer_headers,provider_headers):
+    from app.models import CommissionRule
+    from conftest import TestingSession
+    with TestingSession() as db:
+        admin=db.query(CommissionRule).first().administrator_id
+        db.add(CommissionRule(administrator_id=admin,rate="12.50",effective_date=date.today(),category="Design"))
+        db.commit()
+    estimate=client.get("/commission/estimate",params={"amount":"450.00","category":"Design"}).json()
+    assert estimate["commission_rate"]=="12.50"
+    assert estimate["commission_amount"]=="56.25"
+    assert estimate["provider_payout"]=="393.75"
+    booking,milestone=create_active_booking_with_milestone(client,customer_headers,provider_headers)
+    client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/submit",headers=provider_headers,json={"deliverable_url":"https://example.test/final"})
+    ledger=client.post(f"/bookings/{booking['id']}/milestones/{milestone['id']}/approve",headers=customer_headers).json()["ledger"]
+    assert ledger["commission_amount"]=="56.25"
+    assert ledger["payout_amount"]=="393.75"
+
+
+def test_commission_estimate_rejects_nonpositive_amount(client):
+    assert client.get("/commission/estimate",params={"amount":"0"}).status_code==422
+    assert client.get("/commission/estimate",params={"amount":"-1"}).status_code==422
+
+
+def test_review_route_rejects_provider_and_administrator(client,provider_headers,admin_headers):
+    assert client.post("/bookings/1/reviews",headers=provider_headers,json={"rating":5}).status_code==403
+    assert client.post("/bookings/1/reviews",headers=admin_headers,json={"rating":5}).status_code==403
+
+
+def test_other_customer_cannot_open_booking_or_submit_review(client,customer_headers):
+    booking=create_test_booking(client,customer_headers)
+    registration=client.post("/auth/register",json={"email":"other.customer@example.test","password":"Customer456!","role":"customer","first_name":"Other","last_name":"Customer"})
+    headers={"Authorization":f"Bearer {registration.json()['access_token']}"}
+    assert client.get(f"/bookings/{booking['id']}",headers=headers).status_code==403
+    assert client.post(f"/bookings/{booking['id']}/reviews",headers=headers,json={"rating":5}).status_code==403
+
+
+def test_non_admin_cannot_list_or_decide_disputes(client,customer_headers,provider_headers):
+    assert client.get("/admin/disputes",headers=customer_headers).status_code==403
+    assert client.post("/admin/disputes/1/decision",headers=provider_headers,json={"decision":"resume","resolution":"Not permitted"}).status_code==403
+
+
+def test_missing_invalid_and_expired_tokens_are_rejected(client):
+    import jwt
+    from datetime import datetime,timezone,timedelta
+    from app.config import settings
+    assert client.get("/dashboard").status_code==401
+    assert client.get("/dashboard",headers={"Authorization":"Bearer invalid-token"}).status_code==401
+    expired=jwt.encode({"sub":"1","role":"customer","iat":datetime.now(timezone.utc)-timedelta(hours=2),"exp":datetime.now(timezone.utc)-timedelta(hours=1)},settings.jwt_secret,algorithm="HS256")
+    response=client.get("/dashboard",headers={"Authorization":f"Bearer {expired}"})
+    assert response.status_code==401
+    assert "expired" in response.json()["detail"].lower()
