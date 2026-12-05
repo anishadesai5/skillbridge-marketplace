@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -10,6 +10,7 @@ from app.models import Administrator, Booking, BookingStatus, Credential, Custom
 from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CommissionEstimateOut, CredentialCreate, CredentialOut, DashboardSummary, DisputeCreate, DisputeDecision, DisputeOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, PackageOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ReviewCreate, ReviewOut, ServiceListingOut, TokenOut, UserOut
 from app.security import create_access_token, get_current_user, hash_password, require_roles, verify_password
 from app.services import approve_milestone, commission_estimate, create_booking, create_notification, current_commission_rate, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
+from app.time import utc_now
 
 app=FastAPI(title="SkillBridge API",version="0.1.0",description="CS 701 prototype. All payment records are simulated.")
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173"],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
@@ -188,7 +189,7 @@ def respond_to_booking(booking_id:int,payload:ProviderBookingResponse,user:UserA
     try:transition_booking(booking,new_status)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     booking.provider_response_note=payload.reason
-    booking.responded_at=datetime.utcnow()
+    booking.responded_at=utc_now()
     customer=db.get(Customer,booking.customer_id)
     response_label="accepted" if payload.decision=="accept" else "rejected"
     create_notification(db,customer.user_id,"BookingResponse",f"Booking {response_label}",f"The provider {response_label} booking #{booking.id}.",booking_id=booking.id)
@@ -226,7 +227,7 @@ def update_booking_status(booking_id:int,payload:BookingTransitionRequest,user:U
         raise HTTPException(403,"Customers may only cancel their bookings")
     try:transition_booking(booking,payload.status)
     except ValueError as exc:raise HTTPException(422,str(exc)) from exc
-    if user.role==Role.PROVIDER and payload.status in {BookingStatus.CONFIRMED,BookingStatus.REJECTED}:booking.responded_at=datetime.utcnow()
+    if user.role==Role.PROVIDER and payload.status in {BookingStatus.CONFIRMED,BookingStatus.REJECTED}:booking.responded_at=utc_now()
     db.commit();db.refresh(booking);return booking
 
 @app.put("/bookings/{booking_id}/milestones",response_model=list[MilestoneOut])
@@ -290,7 +291,7 @@ def mark_notification_read(notification_id:int,user:UserAccount=Depends(get_curr
     notification=db.get(Notification,notification_id)
     if not notification:raise HTTPException(404,"Notification not found")
     if notification.recipient_user_id!=user.id:raise HTTPException(403,"Account does not have access to this notification")
-    if notification.read_at is None:notification.read_at=datetime.utcnow()
+    if notification.read_at is None:notification.read_at=utc_now()
     db.commit();db.refresh(notification);return notification
 
 def dashboard_for_user(user:UserAccount,db:Session)->DashboardSummary:
@@ -342,7 +343,7 @@ def decide_dispute(dispute_id:int,payload:DisputeDecision,user:UserAccount=Depen
     milestone=db.get(Milestone,dispute.milestone_id)
     booking=db.get(Booking,milestone.booking_id)
     admin=db.scalar(select(Administrator).where(Administrator.user_id==user.id))
-    dispute.administrator_id=admin.id;dispute.resolution=payload.resolution;dispute.decided_at=datetime.utcnow();dispute.status="Resolved"
+    dispute.administrator_id=admin.id;dispute.resolution=payload.resolution;dispute.decided_at=utc_now();dispute.status="Resolved"
     milestone.status=MilestoneStatus.SUBMITTED if payload.decision=="resume" else MilestoneStatus.REVISION
     customer=db.get(Customer,booking.customer_id);provider=db.get(Provider,booking.provider_id)
     message=f"The dispute for milestone {milestone.sequence} on booking #{booking.id} was resolved: {payload.resolution}"

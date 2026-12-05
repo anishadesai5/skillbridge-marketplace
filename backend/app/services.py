@@ -1,8 +1,9 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.models import Booking, BookingStatus, CommissionRule, Credential, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, ServicePackage
+from app.time import utc_now
 
 ALLOWED_TRANSITIONS={BookingStatus.PENDING:{BookingStatus.CONFIRMED,BookingStatus.CANCELLED,BookingStatus.REJECTED},BookingStatus.CONFIRMED:{BookingStatus.ACTIVE,BookingStatus.CANCELLED},BookingStatus.ACTIVE:{BookingStatus.COMPLETED,BookingStatus.CANCELLED},BookingStatus.COMPLETED:set(),BookingStatus.CANCELLED:set(),BookingStatus.REJECTED:set()}
 
@@ -58,7 +59,7 @@ def submit_milestone(milestone:Milestone,deliverable_url:str,notes:str|None)->Mi
     milestone.deliverable_url=deliverable_url
     milestone.submission_notes=notes
     milestone.submission_count+=1
-    milestone.submitted_at=datetime.utcnow()
+    milestone.submitted_at=utc_now()
     milestone.status=MilestoneStatus.SUBMITTED
     return milestone
 
@@ -81,7 +82,7 @@ def approve_milestone(db:Session,booking:Booking,milestone:Milestone,commission_
     ledger=existing or LedgerTransaction(booking_id=booking.id,milestone_id=milestone.id,provider_id=booking.provider_id,customer_id=booking.customer_id,transaction_type="MilestoneRelease",amount=amount,commission_amount=commission,payout_amount=amount-commission,status="SimulatedReleased")
     if not existing:db.add(ledger)
     milestone.status=MilestoneStatus.APPROVED
-    milestone.approved_at=datetime.utcnow()
+    milestone.approved_at=utc_now()
     db.flush()
     return ledger,False
 

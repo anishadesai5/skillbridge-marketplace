@@ -78,7 +78,9 @@ pytest
 | Provider | `maya.provider@example.test` |
 | Administrator | `admin@skillbridge.test` |
 
-Seeded accounts use generated passwords so credentials are never committed. For the customer booking demo, create a customer account from the registration screen. Change `JWT_SECRET` before using the application outside the local course environment.
+The local demo passwords are `Customer123!`, `Provider123!`, and `Admin123!` for the roles shown above. They can be overridden through `DEMO_CUSTOMER_PASSWORD`, `DEMO_PROVIDER_PASSWORD`, and `DEMO_ADMIN_PASSWORD`. The seed command is repeatable and restores the configured local credentials without storing plaintext passwords in the database. Change all demo credentials and `JWT_SECRET` before any non-demo use.
+
+The seed also prepares three presentation scenarios: a pending provider response, an active two-milestone workflow, and a completed booking with a reconciled simulated release and customer review.
 
 ## Authentication and approval endpoints
 
@@ -149,6 +151,10 @@ Public service and provider responses include the active prospective commission 
 
 The API regression suite covers commission estimates, category-specific rules, ledger reconciliation, review eligibility, cross-account booking access, role restrictions, and missing, invalid, and expired tokens. The responsive client collapses filters, booking rows, actions, forms, notifications, and dashboard metrics for phone layouts. See `docs/api-browser-mobile-security-tests.md` for the browser and mobile scenario checklist.
 
+## Final demonstration
+
+The final demo uses the seeded accounts and scenarios above. See `docs/final-demo-runbook.md` for startup checks, the recommended presentation sequence, recovery steps, and the exact evidence to capture.
+
 ## Design traceability
 
-See `docs/design-traceability.md`, `docs/database-model.md`, `docs/checkpoint-acceptance.md`, `docs/migrations-and-seed-data.md`, `docs/authentication-and-roles.md`, `docs/provider-approval-workflow.md`, `docs/customer-search-and-booking.md`, `docs/booking-state-and-milestones.md`, `docs/provider-availability-and-responses.md`, `docs/disputes-and-reviews.md`, `docs/api-browser-mobile-security-tests.md`, and `docs/checkpoint-demo-script.md`.
+See `docs/design-traceability.md`, `docs/database-model.md`, `docs/checkpoint-acceptance.md`, `docs/migrations-and-seed-data.md`, `docs/authentication-and-roles.md`, `docs/provider-approval-workflow.md`, `docs/customer-search-and-booking.md`, `docs/booking-state-and-milestones.md`, `docs/provider-availability-and-responses.md`, `docs/disputes-and-reviews.md`, `docs/api-browser-mobile-security-tests.md`, and `docs/final-demo-runbook.md`.

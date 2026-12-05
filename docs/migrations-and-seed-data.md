@@ -23,4 +23,6 @@ Revision `0003` adds provider availability records, booking response notes and t
 
 These credentials are only for the local academic demonstration. The seed process stores password hashes, not plaintext passwords.
 
-The seeded provider has a verified portfolio credential and two design service packages. Running the seed command again does not duplicate the demonstration records.
+The seeded providers have verified credentials and four public service packages. The seed also creates a pending booking, an active milestone workflow, and a completed reviewed booking with a reconciled simulated ledger release. Running the seed command again does not duplicate demonstration records and restores the configured local demo passwords.
+
+Override the local credentials with `DEMO_CUSTOMER_PASSWORD`, `DEMO_PROVIDER_PASSWORD`, and `DEMO_ADMIN_PASSWORD`. Never reuse these academic demo credentials in a deployed environment.

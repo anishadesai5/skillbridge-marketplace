@@ -18,6 +18,9 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://skillbridge:skillbridge_dev@db:5432/skillbridge}
       JWT_SECRET: ${JWT_SECRET:-local-demo-secret-change-before-deployment}
       ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-60}
+      DEMO_CUSTOMER_PASSWORD: ${DEMO_CUSTOMER_PASSWORD:-Customer123!}
+      DEMO_PROVIDER_PASSWORD: ${DEMO_PROVIDER_PASSWORD:-Provider123!}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-Admin123!}
     ports: ["8000:8000"]
     depends_on:
       db: {condition: service_healthy}
