@@ -8,7 +8,7 @@ from app.time import utc_now
 ALLOWED_TRANSITIONS={BookingStatus.PENDING:{BookingStatus.CONFIRMED,BookingStatus.CANCELLED,BookingStatus.REJECTED},BookingStatus.CONFIRMED:{BookingStatus.ACTIVE,BookingStatus.CANCELLED},BookingStatus.ACTIVE:{BookingStatus.COMPLETED,BookingStatus.CANCELLED},BookingStatus.COMPLETED:set(),BookingStatus.CANCELLED:set(),BookingStatus.REJECTED:set()}
 
 def create_notification(db:Session,recipient_user_id:int,notification_type:str,title:str,message:str,booking_id:int|None=None,milestone_id:int|None=None)->Notification:
-    notification=Notification(recipient_user_id=recipient_user_id,notification_type=notification_type,title=title,message=message,booking_id=booking_id,milestone_id=milestone_id)
+    notification=Notification(recipient_user_id=recipient_user_id,notification_type=notification_type,title=title,message=message,direct_booking_id=booking_id if milestone_id is None else None,milestone_id=milestone_id)
     db.add(notification)
     return notification
 
@@ -29,7 +29,7 @@ def create_booking(db:Session,customer_id:int,package:ServicePackage,booking_dat
     if calendar_entry and not calendar_entry.available:raise ValueError("Provider is unavailable on the selected date")
     conflict=db.scalar(select(Booking.id).where(Booking.provider_id==package.provider_id,Booking.booking_date==booking_date,Booking.status.notin_([BookingStatus.CANCELLED,BookingStatus.REJECTED])))
     if conflict:raise ValueError("Provider already has a booking request on the selected date")
-    booking=Booking(customer_id=customer_id,provider_id=package.provider_id,package_id=package.id,booking_date=booking_date,total=package.price,status=BookingStatus.PENDING,payment_held=True,customer_notes=customer_notes)
+    booking=Booking(customer_id=customer_id,package_id=package.id,booking_date=booking_date,total=package.price,status=BookingStatus.PENDING,payment_held=True,customer_notes=customer_notes)
     db.add(booking);db.flush();return booking
 
 def transition_booking(booking:Booking,new_status:BookingStatus)->None:
@@ -79,7 +79,7 @@ def approve_milestone(db:Session,booking:Booking,milestone:Milestone,commission_
         raise ValueError("Only submitted work can be approved")
     amount=(Decimal(booking.total)*Decimal(milestone.allocation_pct)/Decimal("100")).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
     commission=(amount*commission_rate/Decimal("100")).quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)
-    ledger=existing or LedgerTransaction(booking_id=booking.id,milestone_id=milestone.id,provider_id=booking.provider_id,customer_id=booking.customer_id,transaction_type="MilestoneRelease",amount=amount,commission_amount=commission,payout_amount=amount-commission,status="SimulatedReleased")
+    ledger=existing or LedgerTransaction(milestone_id=milestone.id,transaction_type="MilestoneRelease",amount=amount,commission_amount=commission,status="SimulatedReleased")
     if not existing:db.add(ledger)
     milestone.status=MilestoneStatus.APPROVED
     milestone.approved_at=utc_now()

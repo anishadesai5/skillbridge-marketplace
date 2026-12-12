@@ -110,7 +110,7 @@ def test_unapproved_provider_is_excluded_from_search(client):
     with TestingSession() as db:
         user=UserAccount(email="hidden@example.test",password_hash=hash_password("Provider123!"),role=Role.PROVIDER)
         db.add(user);db.flush()
-        provider=Provider(user_id=user.id,first_name="Hidden",last_name="Provider",status="Pending",published=False,rating=5)
+        provider=Provider(user_id=user.id,first_name="Hidden",last_name="Provider",status="Pending",published=False,baseline_rating=5)
         db.add(provider);db.flush()
         db.add(ServicePackage(provider_id=provider.id,category="Design",title="Hidden service",description="Must not be public",price=10,duration_days=1))
         db.commit()

@@ -50,6 +50,40 @@ The application does not collect, hold, or transfer real funds. All charges, com
 
 The API container applies the migration and loads seed data during startup.
 
+## Windows evaluator release
+
+Extract the complete `SkillBridge_Windows_x64.zip` archive and double-click
+`SkillBridge.exe`. Keep the `_internal` folder beside the executable. The app
+opens the default browser and listens only on the local machine. Use the demo
+accounts below. Close the console or press Ctrl+C when finished.
+
+The portable release bundles the compiled React app and the API runtime and
+seeds an embedded SQLite database at
+`%LOCALAPPDATA%\SkillBridge\demo.sqlite3`. It requires no separate development
+runtime or database server. The normal developer deployment still uses PostgreSQL.
+
+To rebuild the Windows x64 release, use Python 3.12, PowerShell 7.5 or later,
+Node.js, and the backend requirements. Install PyInstaller 6.22.3 into the same
+Python environment. From the repository root:
+
+```powershell
+npm.cmd --prefix frontend ci
+$env:VITE_API_BASE_URL = ''
+npm.cmd --prefix frontend run build
+Remove-Item Env:VITE_API_BASE_URL
+$assets = (Resolve-Path frontend/dist).Path
+python -m PyInstaller --onedir --name SkillBridge --paths backend `
+  --hidden-import uvicorn.logging --hidden-import uvicorn.loops.asyncio `
+  --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.lifespan.on `
+  --hidden-import sqlalchemy.dialects.sqlite.pysqlite --hidden-import pwdlib.hashers.argon2 `
+  --add-data "$($assets):dist" --specpath build --workpath build --distpath dist `
+  backend/portable_demo.py
+```
+
+Distribute the complete `dist/SkillBridge` folder. Migration 0007 upgrades
+existing PostgreSQL installations to the normalized schema. Keep a pre-upgrade
+backup if an installation may need to return to revision 0006.
+
 ## Run backend without Docker
 
 ```powershell

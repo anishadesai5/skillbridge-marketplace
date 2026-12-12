@@ -41,7 +41,7 @@ def seed() -> None:
             db.add(provider)
         provider.bio = "UX designer focused on accessible product experiences."
         provider.portfolio_url = "https://example.test/maya"
-        provider.rating = Decimal("5.0")
+        provider.baseline_rating = Decimal("5.0")
 
         second_provider = db.scalar(select(Provider).where(Provider.user_id == second_provider_user.id))
         if second_provider is None:
@@ -49,14 +49,14 @@ def seed() -> None:
             db.add(second_provider)
         second_provider.bio = "Career coach helping technology professionals prepare for interviews."
         second_provider.portfolio_url = "https://example.test/sam"
-        second_provider.rating = Decimal("4.6")
+        second_provider.baseline_rating = Decimal("4.6")
 
         pending_provider = db.scalar(select(Provider).where(Provider.user_id == pending_provider_user.id))
         if pending_provider is None:
             pending_provider = Provider(user_id=pending_provider_user.id, first_name="Taylor", last_name="Pending")
             db.add(pending_provider)
         pending_provider.bio = "This pending profile must not appear in public search results."
-        pending_provider.rating = Decimal("5.0")
+        pending_provider.baseline_rating = Decimal("5.0")
         pending_provider.status = "Pending"
         pending_provider.published = False
 
@@ -101,13 +101,13 @@ def seed() -> None:
 
         pending_booking = db.scalar(select(Booking).where(Booking.customer_notes == "DEMO: pending provider response"))
         if pending_booking is None:
-            pending_booking = Booking(customer_id=customer.id, provider_id=second_provider.id, package_id=resume_review.id, status=BookingStatus.PENDING, booking_date=date.today() + timedelta(days=3), total=resume_review.price, payment_held=True, customer_notes="DEMO: pending provider response")
+            pending_booking = Booking(customer_id=customer.id, package_id=resume_review.id, status=BookingStatus.PENDING, booking_date=date.today() + timedelta(days=3), total=resume_review.price, payment_held=True, customer_notes="DEMO: pending provider response")
             db.add(pending_booking)
             db.flush()
 
         active_booking = db.scalar(select(Booking).where(Booking.customer_notes == "DEMO: active milestone workflow"))
         if active_booking is None:
-            active_booking = Booking(customer_id=customer.id, provider_id=provider.id, package_id=ux_review.id, status=BookingStatus.ACTIVE, booking_date=date.today() + timedelta(days=7), total=ux_review.price, payment_held=True, customer_notes="DEMO: active milestone workflow", provider_response_note="Accepted for the requested date", responded_at=utc_now())
+            active_booking = Booking(customer_id=customer.id, package_id=ux_review.id, status=BookingStatus.ACTIVE, booking_date=date.today() + timedelta(days=7), total=ux_review.price, payment_held=True, customer_notes="DEMO: active milestone workflow", provider_response_note="Accepted for the requested date", responded_at=utc_now())
             db.add(active_booking)
             db.flush()
             db.add_all([
@@ -117,17 +117,17 @@ def seed() -> None:
 
         completed_booking = db.scalar(select(Booking).where(Booking.customer_notes == "DEMO: completed reviewed booking"))
         if completed_booking is None:
-            completed_booking = Booking(customer_id=customer.id, provider_id=provider.id, package_id=ux_review.id, status=BookingStatus.COMPLETED, booking_date=date.today() - timedelta(days=14), total=ux_review.price, payment_held=True, customer_notes="DEMO: completed reviewed booking", provider_response_note="Completed successfully", responded_at=utc_now())
+            completed_booking = Booking(customer_id=customer.id, package_id=ux_review.id, status=BookingStatus.COMPLETED, booking_date=date.today() - timedelta(days=14), total=ux_review.price, payment_held=True, customer_notes="DEMO: completed reviewed booking", provider_response_note="Completed successfully", responded_at=utc_now())
             db.add(completed_booking)
             db.flush()
             completed_milestone = Milestone(booking_id=completed_booking.id, sequence=1, description="Completed accessibility assessment", status=MilestoneStatus.APPROVED, allocation_pct=Decimal("100.00"), deliverable_url="https://example.test/demo/final-report", submission_notes="Final report delivered.", submission_count=1, submitted_at=utc_now(), approved_at=utc_now())
             db.add(completed_milestone)
             db.flush()
-            db.add(LedgerTransaction(booking_id=completed_booking.id, milestone_id=completed_milestone.id, provider_id=provider.id, customer_id=customer.id, transaction_type="MilestoneRelease", amount=Decimal("450.00"), commission_amount=Decimal("45.00"), payout_amount=Decimal("405.00"), status="SimulatedReleased"))
-            db.add(Review(booking_id=completed_booking.id, customer_id=customer.id, provider_id=provider.id, rating=5, comment="Clear, actionable recommendations and excellent communication."))
+            db.add(LedgerTransaction(milestone_id=completed_milestone.id, transaction_type="MilestoneRelease", amount=Decimal("450.00"), commission_amount=Decimal("45.00"), status="SimulatedReleased"))
+            db.add(Review(booking_id=completed_booking.id, rating=5, comment="Clear, actionable recommendations and excellent communication."))
 
         if not db.scalar(select(Notification.id).where(Notification.recipient_user_id == provider_user.id, Notification.title == "Demo milestone ready for review")):
-            db.add(Notification(recipient_user_id=provider_user.id, notification_type="DemoReady", title="Demo milestone ready for review", message="The seeded active booking demonstrates milestone actions and notifications.", booking_id=active_booking.id))
+            db.add(Notification(recipient_user_id=provider_user.id, notification_type="DemoReady", title="Demo milestone ready for review", message="The seeded active booking demonstrates milestone actions and notifications.", direct_booking_id=active_booking.id))
 
         db.commit()
 

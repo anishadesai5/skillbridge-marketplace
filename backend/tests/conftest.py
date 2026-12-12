@@ -41,7 +41,7 @@ def reset_database():
         admin_user = UserAccount(email="admin@example.test", password_hash=hash_password("Admin123!"), role=Role.ADMIN)
         db.add_all([provider_user, customer_user, admin_user])
         db.flush()
-        provider = Provider(user_id=provider_user.id, first_name="Maya", last_name="Patel", bio="Designer", rating=4.8, published=True, status="Approved")
+        provider = Provider(user_id=provider_user.id, first_name="Maya", last_name="Patel", bio="Designer", baseline_rating=4.8, published=True, status="Approved")
         customer = Customer(user_id=customer_user.id, first_name="Jordan", last_name="Lee")
         admin = Administrator(user_id=admin_user.id, name="Admin User")
         db.add_all([provider, customer, admin])

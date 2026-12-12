@@ -14,7 +14,7 @@ type BookingDetail = Booking & { milestones: Milestone[] };
 type Notification = { id: number; notification_type: string; title: string; message: string; booking_id?: number; milestone_id?: number; created_at: string; read_at?: string };
 type Dashboard = { role: User["role"]; total_bookings: number; pending_bookings: number; active_bookings: number; pending_milestone_actions: number; unread_notifications: number; simulated_released_total: string };
 
-const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const apiBase = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
 function App() {
   const [token, setToken] = useState(localStorage.getItem("skillbridge_token") || "");

@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 from app.db import get_db
-from app.models import Administrator, Booking, BookingStatus, Credential, Customer, Dispute, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Review, Role, ServicePackage, UserAccount
+from app.models import Administrator, Booking, BookingLedgerTransaction, BookingStatus, Credential, Customer, Dispute, LedgerTransaction, Milestone, MilestoneStatus, Notification, Provider, ProviderAvailability, Review, Role, ServicePackage, UserAccount
 from app.schemas import BookingCreate, BookingDetailOut, BookingOut, BookingTransitionRequest, CommissionEstimateOut, CredentialCreate, CredentialOut, DashboardSummary, DisputeCreate, DisputeDecision, DisputeOut, HealthOut, LoginRequest, MilestoneApprovalOut, MilestoneBatchCreate, MilestoneOut, MilestoneRevisionRequest, MilestoneSubmission, NotificationOut, PackageOut, ProviderAdminOut, ProviderAvailabilityOut, ProviderAvailabilityUpdate, ProviderBookingResponse, ProviderDecision, ProviderOut, ProviderProfileUpdate, RegisterRequest, ReviewCreate, ReviewOut, ServiceListingOut, TokenOut, UserOut
 from app.security import create_access_token, get_current_user, hash_password, require_roles, verify_password
 from app.services import approve_milestone, commission_estimate, create_booking, create_notification, current_commission_rate, publish_provider, replace_milestones, request_milestone_revision, submit_milestone, transition_booking
@@ -309,6 +309,9 @@ def dashboard_for_user(user:UserAccount,db:Session)->DashboardSummary:
         bookings=db.scalars(select(Booking).options(selectinload(Booking.milestones))).unique().all()
         pending_actions=0
         released=sum((transaction.amount for transaction in db.scalars(select(LedgerTransaction)).all()),Decimal("0"))
+    booking_ids = [booking.id for booking in bookings]
+    historical_events = db.scalars(select(BookingLedgerTransaction).where(BookingLedgerTransaction.booking_id.in_(booking_ids)))
+    released += sum((event.payout_amount if user.role == Role.PROVIDER else event.amount for event in historical_events), Decimal("0"))
     unread=len(db.scalars(select(Notification).where(Notification.recipient_user_id==user.id,Notification.read_at.is_(None))).all())
     return DashboardSummary(role=user.role,total_bookings=len(bookings),pending_bookings=sum(1 for booking in bookings if booking.status==BookingStatus.PENDING),active_bookings=sum(1 for booking in bookings if booking.status in {BookingStatus.CONFIRMED,BookingStatus.ACTIVE}),pending_milestone_actions=pending_actions,unread_notifications=unread,simulated_released_total=released)
 
@@ -322,8 +325,7 @@ def create_milestone_dispute(booking_id:int,milestone_id:int,payload:DisputeCrea
     authorize_booking(user,booking,db)
     if milestone.status!=MilestoneStatus.SUBMITTED:raise HTTPException(422,"Only submitted work can be disputed")
     if db.scalar(select(Dispute.id).where(Dispute.milestone_id==milestone.id)):raise HTTPException(409,"A dispute already exists for this milestone")
-    customer=db.scalar(select(Customer).where(Customer.user_id==user.id))
-    dispute=Dispute(milestone_id=milestone.id,customer_id=customer.id,reason=payload.reason,status="Open")
+    dispute=Dispute(milestone_id=milestone.id,reason=payload.reason,status="Open")
     milestone.status=MilestoneStatus.DISPUTED
     provider=db.get(Provider,booking.provider_id)
     create_notification(db,provider.user_id,"DisputeOpened","Milestone dispute opened",f"The customer disputed milestone {milestone.sequence} for booking #{booking.id}. Simulated release is blocked.",booking_id=booking.id,milestone_id=milestone.id)
@@ -358,12 +360,9 @@ def create_review(booking_id:int,payload:ReviewCreate,user:UserAccount=Depends(r
     authorize_booking(user,booking,db)
     if booking.status!=BookingStatus.COMPLETED:raise HTTPException(422,"A review can only be submitted after booking completion")
     if db.scalar(select(Review.id).where(Review.booking_id==booking.id)):raise HTTPException(409,"This booking already has a review")
-    customer=db.scalar(select(Customer).where(Customer.user_id==user.id))
-    review=Review(booking_id=booking.id,customer_id=customer.id,provider_id=booking.provider_id,rating=payload.rating,comment=payload.comment)
+    review=Review(booking_id=booking.id,rating=payload.rating,comment=payload.comment)
     db.add(review);db.flush()
-    ratings=db.scalars(select(Review.rating).where(Review.provider_id==booking.provider_id)).all()
     provider=db.get(Provider,booking.provider_id)
-    provider.rating=(Decimal(sum(ratings))/Decimal(len(ratings))).quantize(Decimal("0.1"))
     create_notification(db,provider.user_id,"ReviewReceived","New customer review",f"Booking #{booking.id} received a {payload.rating}-star review.",booking_id=booking.id)
     db.commit();db.refresh(review);return review
 
